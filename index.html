@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -526,9 +525,17 @@
             <!-- Conexión Gemini 3 Flash / Groq Online -->
             <div class="bg-gradient-to-br from-blue-950 to-indigo-950 text-white rounded-3xl p-4 border border-indigo-400/30 shadow-lg space-y-2.5">
                 <div class="flex justify-between items-center">
-                    <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Conexión Online</h3>
+                    <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Online <span class="text-[10px] text-emerald-300 font-mono">v4.0.3</span></h3>
                     <span id="gemini-key-badge" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-blue-200">Solo Local</span>
                 </div>
+                <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key de <strong>Groq (gsk_...)</strong> o <strong>Google AI Studio (AIza... / AQ...)</strong>. Se limpia y guarda localmente en IndexedDB.</p>
+                <div class="flex gap-1.5">
+                    <input type="password" id="settings-gemini-key" placeholder="Pega tu API Key (gsk_... o AIza...)" class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-indigo-400/40 text-xs text-white font-mono">
+                    <button type="button" onclick="saveGeminiApiKey()" class="px-3 py-2 bg-emerald-500 text-slate-950 rounded-xl text-xs font-extrabold">Guardar</button>
+                    <button type="button" onclick="testGeminiOnlineConnection()" class="px-3 py-2 bg-blue-500 text-white rounded-xl text-xs font-bold">Probar</button>
+                </div>
+                <p id="ai-online-diag-msg" class="text-[10px] text-blue-200/90 font-mono hidden bg-black/30 p-2 rounded-xl break-all"></p>
+            </div>
                 <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key de <strong>Groq (gsk_...)</strong> o <strong>Google AI Studio (AIza... / AQ...)</strong> para activar el análisis online. Se guarda solo localmente en tu IndexedDB.</p>
                 <div class="flex gap-1.5">
                     <input type="password" id="settings-gemini-key" placeholder="Pega tu API Key (gsk_... o AIza...)" class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-indigo-400/40 text-xs text-white font-mono">
@@ -562,6 +569,7 @@
                     <button onclick="createManualSafetySnapshot()" class="py-2.5 bg-blue-600 text-white rounded-xl text-xs font-bold">📸 Snapshot Respaldo</button>
                     <button onclick="restoreLastSafetySnapshot()" class="py-2.5 bg-slate-100 text-slate-800 rounded-xl text-xs font-bold">⏪ Restaurar Snapshot</button>
                 </div>
+                <button type="button" onclick="forceClearOldServiceWorkers()" class="w-full py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-bold">🔄 Actualizar App / Limpiar Caché PWA Antigua</button>
             </div>
 
             <!-- Respaldos JSON & Datos Demo -->
@@ -1449,124 +1457,56 @@
         }
 
         async function saveGeminiApiKey() {
-            const val = (document.getElementById('settings-gemini-key')?.value || '').trim();
+            const raw = document.getElementById('settings-gemini-key')?.value || '';
+            const val = raw.replace(/[\s"'`]/g, '').trim();
             geminiApiKeyLocal = val;
+            if (document.getElementById('settings-gemini-key')) {
+                document.getElementById('settings-gemini-key').value = val;
+            }
             await idbPut('gemini_api_key', val);
             localStorage.setItem('avanza_gemini_api_key', val);
             updateUI();
             saveAIBrain();
-            showToast(val ? 'API Key de Gemini guardada localmente en IndexedDB.' : 'API Key eliminada (Modo Solo Local).', 'success');
+            const prefix = val ? val.slice(0, 4) + '...' : '';
+            showToast(val ? `API Key (${prefix}) guardada en IndexedDB.` : 'API Key eliminada (Modo Solo Local).', 'success');
         }
 
         async function testGeminiOnlineConnection() {
+            const diagEl = document.getElementById('ai-online-diag-msg');
             if (!geminiApiKeyLocal) return showToast('Primero pega y guarda tu API Key de Groq (gsk_...) o Gemini.', 'warning');
             showToast('Probando conexión online con IA...', 'info');
-            const reply = await queryGeminiHybridOnline('Responde únicamente: Conexión online AVANZA 4.0 operativa.', { prueba: true });
-            if (reply) showToast('✅ ' + reply.slice(0, 75), 'success');
-            else showToast('Error al conectar. Verifica que tu API Key sea válida y tengas internet.', 'error');
-        }
-
-        async function createManualSafetySnapshot() {
-            await idbPut('manual_snapshot', JSON.parse(JSON.stringify(db)));
-            showToast('Snapshot de seguridad guardado en IndexedDB.', 'success');
-        }
-
-        async function restoreLastSafetySnapshot() {
-            const snap = (await idbGet('manual_snapshot')) || (await idbGet('backup_pre_migration_v313'));
-            if (!snap) return showToast('No hay snapshots disponibles aún.', 'warning');
-            askConfirm('¿Restaurar Snapshot de Seguridad?', 'Se restaurará el último punto de guardado verificado en IndexedDB.', async () => {
-                db = normalizeAndMigrateState(snap, 'Snapshot_Restored');
-                getActiveBusiness();
-                await saveDB();
-                updateUI();
-                showToast('Snapshot restaurado correctamente.', 'success');
-            });
-        }
-
-        function getActiveBusiness() {
-            if (!Array.isArray(db.workspaces) || !db.workspaces.length) {
-                const ws = db.business || createBusinessWorkspaceData('ws_main_1', 'Mi Empresa Principal', 'Sede Principal', 19);
-                db.workspaces = [ws];
-                db.activeWorkspaceId = ws.id;
-            }
-            const found = db.workspaces.find(w => w.id === db.activeWorkspaceId) || db.workspaces[0];
-            db.activeWorkspaceId = found.id;
-            db.business = found;
-            return found;
-        }
-
-        /* ================= SEGURIDAD CRIPTOGRÁFICA REAL (PBKDF2-SHA256) ================= */
-        async function derivePinHashPBKDF2(pin, saltHex) {
-            const enc = new TextEncoder();
-            const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(pin), { name: 'PBKDF2' }, false, ['deriveBits']);
-            const saltBytes = new Uint8Array(saltHex.match(/.{1,2}/g).map(b => parseInt(b, 16)));
-            const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: 60000, hash: 'SHA-256' }, keyMaterial, 256);
-            return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-
-        function generateRandomSaltHex(len = 16) {
-            const arr = new Uint8Array(len);
-            crypto.getRandomValues(arr);
-            return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-
-        async function sha256Hex(text) {
-            const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-            return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-
-        async function saveSecurityPin() {
-            const pin = (document.getElementById('settings-pin-input')?.value || '').trim();
-            if (!/^\d{4,8}$/.test(pin)) return showToast('Ingresa un PIN numérico de 4 a 8 dígitos.', 'warning');
-            const salt = generateRandomSaltHex(16);
-            const hash = await derivePinHashPBKDF2(pin, salt);
-            db.security = { pinHash: hash, pinSalt: salt };
-            document.getElementById('settings-pin-input').value = '';
-            await saveDB();
-            updateUI();
-            showToast('PIN cifrado con PBKDF2-SHA256 activado.', 'success');
-        }
-
-        async function clearSecurityPin() {
-            db.security = { pinHash: '', pinSalt: '' };
-            await saveDB();
-            updateUI();
-            showToast('Bóveda PIN desactivada.', 'info');
-        }
-
-        async function verifyPinUnlock() {
-            if (Date.now() < pinLockedUntil) {
-                const secs = Math.ceil((pinLockedUntil - Date.now()) / 1000);
-                return showToast(`Bloqueo temporal activo. Espera ${secs}s.`, 'error');
-            }
-            const entered = (document.getElementById('pin-unlock-input')?.value || '').trim();
-            if (!entered) return;
-
-            if (db.security?.pin && !db.security?.pinHash) {
-                if (entered === db.security.pin) {
-                    const salt = generateRandomSaltHex(16);
-                    db.security = { pinHash: await derivePinHashPBKDF2(entered, salt), pinSalt: salt };
-                    await saveDB();
-                    document.getElementById('pin-lock-screen').classList.add('hidden');
-                    document.getElementById('pin-unlock-input').value = '';
-                    return showToast('Acceso verificado y actualizado a PBKDF2.', 'success');
+            const res = await queryGeminiHybridOnlineWithDiag('Responde únicamente: Conexión online AVANZA 4.0 operativa.', { prueba: true });
+            if (res.ok) {
+                if (diagEl) {
+                    diagEl.classList.remove('hidden');
+                    diagEl.innerText = `✅ Proveedor: ${res.provider} • Respuesta: ${res.text}`;
                 }
-            } else if (db.security?.pinHash && db.security?.pinSalt) {
-                const candidate = await derivePinHashPBKDF2(entered, db.security.pinSalt);
-                if (candidate === db.security.pinHash) {
-                    pinFailedAttempts = 0;
-                    document.getElementById('pin-lock-screen').classList.add('hidden');
-                    document.getElementById('pin-unlock-input').value = '';
-                    return showToast('Bóveda desbloqueada.', 'success');
-                }
-            }
-
-            pinFailedAttempts++;
-            if (pinFailedAttempts >= 3) {
-                pinLockedUntil = Date.now() + 30000;
-                showToast('3 intentos fallidos. Bloqueado por 30 segundos.', 'error');
+                showToast('✅ ' + res.text.slice(0, 75), 'success');
             } else {
-                showToast(`PIN incorrecto (${pinFailedAttempts}/3).`, 'error');
+                if (diagEl) {
+                    diagEl.classList.remove('hidden');
+                    diagEl.innerText = `❌ Diagnóstico (${res.provider}): ${res.error}`;
+                }
+                showToast(`Error (${res.provider}): ${res.error.slice(0, 80)}`, 'error');
+            }
+        }
+
+        async function forceClearOldServiceWorkers() {
+            try {
+                if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    for (const r of regs) await r.unregister();
+                }
+                if ('caches' in window) {
+                    const keys = await caches.keys();
+                    for (const k of keys) {
+                        if (k !== AI_CACHE_NAME) await caches.delete(k);
+                    }
+                }
+                showToast('Caché antigua limpiada. Recargando versión fresca...', 'success');
+                setTimeout(() => window.location.reload(true), 900);
+            } catch (e) {
+                window.location.reload();
             }
         }
 
@@ -3756,11 +3696,16 @@
         };
 
         async function queryGeminiHybridOnline(userPrompt, realSnapshot) {
-            const key = (geminiApiKeyLocal || '').trim();
-            if (!key) return null;
+            const res = await queryGeminiHybridOnlineWithDiag(userPrompt, realSnapshot);
+            return res.ok ? res.text : null;
+        }
+
+        async function queryGeminiHybridOnlineWithDiag(userPrompt, realSnapshot) {
+            const key = (geminiApiKeyLocal || '').replace(/[\s"'`]/g, '').trim();
+            if (!key) return { ok: false, provider: 'Ninguno', error: 'No hay API Key configurada.' };
             const systemInstruction = 'Eres AVANZA IA 4.0, un asistente ejecutivo integral en español (moneda COP) experto en Finanzas Personales 360°, Contabilidad y ERP colombiano, y Fitness & Nutrición Pro. Analiza únicamente los datos reales proporcionados en el contexto JSON. Sé conciso, preciso y práctico.';
 
-            // Soporte nativo para Groq (claves gsk_...) via API compatible OpenAI
+            // 1. Proveedor Groq (claves gsk_...)
             if (key.startsWith('gsk_')) {
                 const groqPayload = {
                     model: 'llama-3.3-70b-versatile',
@@ -3770,7 +3715,8 @@
                         { role: 'user', content: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }
                     ]
                 };
-                for (let attempt = 0; attempt < 3; attempt++) {
+                let lastErr = 'Error desconocido en Groq';
+                for (let attempt = 0; attempt < 2; attempt++) {
                     try {
                         const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
                             method: 'POST',
@@ -3780,13 +3726,54 @@
                             },
                             body: JSON.stringify(groqPayload)
                         });
-                        if (!resp.ok) throw new Error('Groq HTTP ' + resp.status);
-                        const data = await resp.json();
+                        const rawText = await resp.text();
+                        let data = {};
+                        try { data = JSON.parse(rawText); } catch (_) {}
+                        if (!resp.ok) {
+                            lastErr = `HTTP ${resp.status}: ${data?.error?.message || rawText.slice(0, 120)}`;
+                            if (resp.status === 401 || resp.status === 400) break;
+                            throw new Error(lastErr);
+                        }
                         const txt = data?.choices?.[0]?.message?.content;
-                        if (txt) return txt.trim();
+                        if (txt) return { ok: true, provider: 'Groq (Llama 3.3 70B)', text: txt.trim() };
                     } catch (e) {
-                        if (attempt < 2) await new Promise(r => setTimeout(r, 900 * Math.pow(2, attempt)));
+                        lastErr = e.message || String(e);
+                        if (attempt < 1) await new Promise(r => setTimeout(r, 800));
                     }
+                }
+                return { ok: false, provider: 'Groq', error: lastErr };
+            }
+
+            // 2. Proveedor Google Gemini (claves AIza... o AQ...)
+            const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3-flash-preview'];
+            let lastGeminiErr = 'Clave rechazada por Google API';
+            for (const model of models) {
+                try {
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+                    const payload = {
+                        contents: [{ parts: [{ text: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }] }],
+                        systemInstruction: { parts: [{ text: systemInstruction }] }
+                    };
+                    const resp = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+                        body: JSON.stringify(payload)
+                    });
+                    const rawText = await resp.text();
+                    let data = {};
+                    try { data = JSON.parse(rawText); } catch (_) {}
+                    if (!resp.ok) {
+                        lastGeminiErr = `HTTP ${resp.status} (${model}): ${data?.error?.message || rawText.slice(0, 120)}`;
+                        continue;
+                    }
+                    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (txt) return { ok: true, provider: `Google ${model}`, text: txt.trim() };
+                } catch (e) {
+                    lastGeminiErr = e.message || String(e);
+                }
+            }
+            return { ok: false, provider: 'Google Gemini', error: lastGeminiErr };
+        }
                 }
                 return null;
             }
