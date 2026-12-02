@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -522,15 +523,15 @@
         <section id="view-settings" class="view-hidden p-4 space-y-4">
             <h2 class="text-base font-extrabold text-slate-900">IA Online, Seguridad Real, IndexedDB & QA</h2>
 
-            <!-- Conexión Gemini 3 Flash Online -->
+            <!-- Conexión Gemini 3 Flash / Groq Online -->
             <div class="bg-gradient-to-br from-blue-950 to-indigo-950 text-white rounded-3xl p-4 border border-indigo-400/30 shadow-lg space-y-2.5">
                 <div class="flex justify-between items-center">
                     <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Conexión Online</h3>
                     <span id="gemini-key-badge" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-blue-200">Solo Local</span>
                 </div>
-                <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key gratuita de <strong>Google AI Studio (aistudio.google.com/apikey)</strong> para activar el análisis online con <strong>Gemini 3 Flash</strong>. Se guarda solo localmente en tu IndexedDB.</p>
+                <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key de <strong>Groq (gsk_...)</strong> o <strong>Google AI Studio (AIza... / AQ...)</strong> para activar el análisis online. Se guarda solo localmente en tu IndexedDB.</p>
                 <div class="flex gap-1.5">
-                    <input type="password" id="settings-gemini-key" placeholder="Pega tu API Key (AIza...)" class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-indigo-400/40 text-xs text-white font-mono">
+                    <input type="password" id="settings-gemini-key" placeholder="Pega tu API Key (gsk_... o AIza...)" class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-indigo-400/40 text-xs text-white font-mono">
                     <button type="button" onclick="saveGeminiApiKey()" class="px-3 py-2 bg-emerald-500 text-slate-950 rounded-xl text-xs font-extrabold">Guardar</button>
                     <button type="button" onclick="testGeminiOnlineConnection()" class="px-3 py-2 bg-blue-500 text-white rounded-xl text-xs font-bold">Probar</button>
                 </div>
@@ -1458,8 +1459,8 @@
         }
 
         async function testGeminiOnlineConnection() {
-            if (!geminiApiKeyLocal) return showToast('Primero pega y guarda tu API Key de Google AI Studio.', 'warning');
-            showToast('Probando conexión con Gemini 3 Flash...', 'info');
+            if (!geminiApiKeyLocal) return showToast('Primero pega y guarda tu API Key de Groq (gsk_...) o Gemini.', 'warning');
+            showToast('Probando conexión online con IA...', 'info');
             const reply = await queryGeminiHybridOnline('Responde únicamente: Conexión online AVANZA 4.0 operativa.', { prueba: true });
             if (reply) showToast('✅ ' + reply.slice(0, 75), 'success');
             else showToast('Error al conectar. Verifica que tu API Key sea válida y tengas internet.', 'error');
@@ -3757,8 +3758,40 @@
         async function queryGeminiHybridOnline(userPrompt, realSnapshot) {
             const key = (geminiApiKeyLocal || '').trim();
             if (!key) return null;
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(key)}`;
             const systemInstruction = 'Eres AVANZA IA 4.0, un asistente ejecutivo integral en español (moneda COP) experto en Finanzas Personales 360°, Contabilidad y ERP colombiano, y Fitness & Nutrición Pro. Analiza únicamente los datos reales proporcionados en el contexto JSON. Sé conciso, preciso y práctico.';
+
+            // Soporte nativo para Groq (claves gsk_...) via API compatible OpenAI
+            if (key.startsWith('gsk_')) {
+                const groqPayload = {
+                    model: 'llama-3.3-70b-versatile',
+                    temperature: 0.3,
+                    messages: [
+                        { role: 'system', content: systemInstruction },
+                        { role: 'user', content: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }
+                    ]
+                };
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${key}`
+                            },
+                            body: JSON.stringify(groqPayload)
+                        });
+                        if (!resp.ok) throw new Error('Groq HTTP ' + resp.status);
+                        const data = await resp.json();
+                        const txt = data?.choices?.[0]?.message?.content;
+                        if (txt) return txt.trim();
+                    } catch (e) {
+                        if (attempt < 2) await new Promise(r => setTimeout(r, 900 * Math.pow(2, attempt)));
+                    }
+                }
+                return null;
+            }
+
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(key)}`;
             const payload = {
                 contents: [{ parts: [{ text: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }] }],
                 systemInstruction: { parts: [{ text: systemInstruction }] }
@@ -3768,7 +3801,7 @@
                 try {
                     const resp = await fetch(apiUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
                         body: JSON.stringify(payload)
                     });
                     if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -3944,3 +3977,4 @@
     </script>
 </body>
 </html>
+```
