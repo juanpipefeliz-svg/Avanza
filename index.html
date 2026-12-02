@@ -137,7 +137,7 @@
         </div>
         <div class="flex items-center gap-1.5">
             <button onclick="toggleDarkTheme()" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center" title="Tema Claro/Oscuro"><i class="ph ph-moon text-base"></i></button>
-            <button onclick="openSettingsView()" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center" title="Seguridad, IndexedDB, Migración y QA"><i class="ph ph-gear text-base"></i></button>
+            <button onclick="openSettingsView()" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center" title="API Key IA, Seguridad, IndexedDB y QA"><i class="ph ph-gear text-base"></i></button>
         </div>
     </header>
 
@@ -518,9 +518,23 @@
             <div id="w-meals-list" class="space-y-2"></div>
         </section>
 
-        <!-- ==================== AJUSTES, SEGURIDAD PBKDF2, INDEXEDDB Y QA ==================== -->
+        <!-- ==================== AJUSTES, API KEY IA ONLINE, SEGURIDAD PBKDF2, INDEXEDDB Y QA ==================== -->
         <section id="view-settings" class="view-hidden p-4 space-y-4">
-            <h2 class="text-base font-extrabold text-slate-900">Seguridad Real, IndexedDB & Pruebas QA</h2>
+            <h2 class="text-base font-extrabold text-slate-900">IA Online, Seguridad Real, IndexedDB & QA</h2>
+
+            <!-- Conexión Gemini 3 Flash Online -->
+            <div class="bg-gradient-to-br from-blue-950 to-indigo-950 text-white rounded-3xl p-4 border border-indigo-400/30 shadow-lg space-y-2.5">
+                <div class="flex justify-between items-center">
+                    <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Conexión Online</h3>
+                    <span id="gemini-key-badge" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-blue-200">Solo Local</span>
+                </div>
+                <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key gratuita de <strong>Google AI Studio (aistudio.google.com/apikey)</strong> para activar el análisis online con <strong>Gemini 3 Flash</strong>. Se guarda solo localmente en tu IndexedDB.</p>
+                <div class="flex gap-1.5">
+                    <input type="password" id="settings-gemini-key" placeholder="Pega tu API Key (AIza...)" class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-indigo-400/40 text-xs text-white font-mono">
+                    <button type="button" onclick="saveGeminiApiKey()" class="px-3 py-2 bg-emerald-500 text-slate-950 rounded-xl text-xs font-extrabold">Guardar</button>
+                    <button type="button" onclick="testGeminiOnlineConnection()" class="px-3 py-2 bg-blue-500 text-white rounded-xl text-xs font-bold">Probar</button>
+                </div>
+            </div>
 
             <!-- Seguridad Criptográfica PBKDF2 -->
             <div class="bg-white rounded-3xl p-4 border border-slate-100 shadow-xs space-y-2.5">
@@ -1195,6 +1209,7 @@
         let aiIsListening = false;
         let aiRecognition = null;
         let pendingAIActions = {};
+        let geminiApiKeyLocal = '';
 
         let aiBrain = {
             facts: [],
@@ -1401,6 +1416,10 @@
 
         async function loadAndMigrateDB() {
             await openAvanzaIDB();
+            const savedKey = await idbGet('gemini_api_key');
+            if (savedKey) geminiApiKeyLocal = savedKey;
+            else geminiApiKeyLocal = localStorage.getItem('avanza_gemini_api_key') || '';
+
             const fromIDB = await idbGet('main_db');
             if (fromIDB) {
                 db = normalizeAndMigrateState(fromIDB, fromIDB.migratedFrom || 'IndexedDB_v4');
@@ -1413,7 +1432,6 @@
             if (legacyRaw) {
                 try {
                     const parsedLegacy = JSON.parse(legacyRaw);
-                    // Respaldo inmutable pre-migración
                     await idbPut('backup_pre_migration_v313', parsedLegacy);
                     localStorage.setItem('avanza_backup_v313_snapshot', legacyRaw);
                     db = normalizeAndMigrateState(parsedLegacy, `v${parsedLegacy.version || '3.1.3'}`);
@@ -1427,6 +1445,24 @@
             db = getDefaultDB();
             getActiveBusiness();
             await saveDB();
+        }
+
+        async function saveGeminiApiKey() {
+            const val = (document.getElementById('settings-gemini-key')?.value || '').trim();
+            geminiApiKeyLocal = val;
+            await idbPut('gemini_api_key', val);
+            localStorage.setItem('avanza_gemini_api_key', val);
+            updateUI();
+            saveAIBrain();
+            showToast(val ? 'API Key de Gemini guardada localmente en IndexedDB.' : 'API Key eliminada (Modo Solo Local).', 'success');
+        }
+
+        async function testGeminiOnlineConnection() {
+            if (!geminiApiKeyLocal) return showToast('Primero pega y guarda tu API Key de Google AI Studio.', 'warning');
+            showToast('Probando conexión con Gemini 3 Flash...', 'info');
+            const reply = await queryGeminiHybridOnline('Responde únicamente: Conexión online AVANZA 4.0 operativa.', { prueba: true });
+            if (reply) showToast('✅ ' + reply.slice(0, 75), 'success');
+            else showToast('Error al conectar. Verifica que tu API Key sea válida y tengas internet.', 'error');
         }
 
         async function createManualSafetySnapshot() {
@@ -1505,7 +1541,6 @@
             const entered = (document.getElementById('pin-unlock-input')?.value || '').trim();
             if (!entered) return;
 
-            // Compatibilidad si existía PIN heredado de v3.1.3 y actualización automática a PBKDF2
             if (db.security?.pin && !db.security?.pinHash) {
                 if (entered === db.security.pin) {
                     const salt = generateRandomSaltHex(16);
@@ -1680,7 +1715,6 @@
             const sysBal = bals[accName] || 0;
             const diff = bankBal - sysBal;
 
-            // Marcar movimientos de esa cuenta como conciliados
             db.personal.tx.forEach(t => {
                 if ((t.account || '') === accName) t.reconciled = true;
             });
@@ -2928,6 +2962,17 @@
             if (!db) return;
             const today = getLocalDateISO();
 
+            // Estado API Key Gemini Online
+            const keyBadge = document.getElementById('gemini-key-badge');
+            const keyInput = document.getElementById('settings-gemini-key');
+            if (keyBadge) {
+                keyBadge.innerText = geminiApiKeyLocal ? 'Online Activo ✅' : 'Solo Local';
+                keyBadge.className = `text-[10px] font-bold px-2.5 py-0.5 rounded-full ${geminiApiKeyLocal ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/15 text-blue-200'}`;
+            }
+            if (keyInput && !keyInput.value && geminiApiKeyLocal) {
+                keyInput.value = geminiApiKeyLocal;
+            }
+
             // Seguridad y diagnóstico IDB
             const pinBadge = document.getElementById('pin-status-badge');
             if (pinBadge) {
@@ -3234,23 +3279,19 @@
             const tests = [];
             const pass = (n, title, ok, detail) => tests.push({ n, title, ok, detail });
 
-            // 1. IndexedDB Read/Write real
             const idbOk = await idbPut('qa_probe', { ok: true, ts: Date.now() });
             const idbRead = await idbGet('qa_probe');
             pass(1, 'Persistencia IndexedDB lectura/escritura real', idbOk && idbRead?.ok === true, IDB_NAME);
 
-            // 2. Migración no destructiva v3.1.3 -> v4.0
             const migSample = normalizeAndMigrateState({ version: 3130, personal: { tx: [{ id: 't1', text: 'Test', amount: 50000 }] } }, 'v3.1.3');
             pass(2, 'Migración segura v3.1.3 -> v4.0 sin pérdida', migSample.version === 4000 && migSample.personal.tx.length === 1 && migSample.personal.bankAccounts.length >= 3, 'Migrado OK');
 
-            // 3. Criptografía PBKDF2-SHA256
             const salt = generateRandomSaltHex(16);
             const h1 = await derivePinHashPBKDF2('2580', salt);
             const h2 = await derivePinHashPBKDF2('2580', salt);
             const hWrong = await derivePinHashPBKDF2('0000', salt);
             pass(3, 'Cifrado PBKDF2-SHA256 (60.000 iteraciones)', h1.length === 64 && h1 === h2 && h1 !== hWrong, 'SHA-256 Verificado');
 
-            // 4. Partida Doble estricta (equilibrada)
             const sandboxBiz = createBusinessWorkspaceData('qa_ws', 'QA Corp', 'Centro', 19);
             postDoubleEntry(sandboxBiz, 'Venta QA', 'sale', 's1', [
                 { code: '1105', name: 'Caja', debit: 119000, credit: 0 },
@@ -3259,38 +3300,30 @@
             ]);
             pass(4, 'Partida Doble equilibrada (DB === CR)', sandboxBiz.journal[0].debit === sandboxBiz.journal[0].credit, '$119.000 = $119.000');
 
-            // 5. Bloqueo automático de asiento descuadrado
             let blockedUnbalanced = false;
             try {
                 postDoubleEntry(sandboxBiz, 'Descuadre', 'err', 'e1', [{ code: '1105', name: 'Caja', debit: 100, credit: 0 }]);
             } catch (e) { blockedUnbalanced = true; }
             pass(5, 'Bloqueo de asiento contable descuadrado', blockedUnbalanced, 'Excepción activa');
 
-            // 6. Amortización exacta a $0
             const s1 = buildAmortizationSchedule(1200000, 24, 12);
             pass(6, 'Amortización financiera liquida a $0', s1.rows.length === 12 && s1.rows[11].balance === 0, 'Saldo $0');
 
-            // 7. Score Financiero (150-950 pts)
             const sc = calculateFinancialScore({ liquidity: 3000000, totalSaved: 2000000, totalAssets: 0, totalDebt: 500000, credits: [{ type: 'tarjeta', creditLimit: 5000000, currentBalance: 500000 }] });
             pass(7, 'Tacómetro Score Financiero (150-950 pts)', sc.score >= 700 && sc.utilPct === 10, `${sc.score} pts`);
 
-            // 8. Parser IA de montos COP con espacios
             const amtParsed = parseNaturalAmount('inserta un ingreso al banco de 50 000 pesos');
             pass(8, 'Parser IA montos COP con espacios', amtParsed === 50000, fmtM(amtParsed));
 
-            // 9. Flujo de Autorización IA para mutaciones
             const authReq = requestAIActionAuthorization('finance_ledger_write', { rawText: 'gaste 20000', clean: 'gaste 20000' }, 'Registrar egreso de $20.000');
             pass(9, 'Autorización explícita IA antes de mutar datos', Boolean(authReq.actionId && pendingAIActions[authReq.actionId]), 'Gate Activo');
 
-            // 10. Sanitización XSS
             const safe = escapeHTML('<script>x<\/script>');
             pass(10, 'Sanitización anti-XSS en renderizado', !safe.includes('<script>'), 'OK');
 
-            // 11. Cálculo metabólico Mifflin-St Jeor
             const bmrTest = Math.round(10 * 70 + 6.25 * 175 - 5 * 28 + 5);
             pass(11, 'Motor metabólico TMB (Mifflin-St Jeor)', bmrTest === 1659, `${bmrTest} kcal`);
 
-            // 12. Checksum SHA-256 para respaldos JSON
             const chk = await sha256Hex('AVANZA_4.0_TEST');
             pass(12, 'Firma de integridad SHA-256 en respaldos', chk.length === 64, chk.slice(0, 12) + '...');
 
@@ -3331,7 +3364,6 @@
 
         async function exportBackupJSON() {
             const payload = { version: 4000, exportedAt: new Date().toISOString(), db, aiBrain };
-            const raw = JSON.stringify(payload, null, 2);
             const checksum = await sha256Hex(JSON.stringify({ db, aiBrain }));
             const signedPayload = JSON.stringify({ ...payload, checksum }, null, 2);
             const blob = new Blob([signedPayload], { type: 'application/json' });
@@ -3393,7 +3425,10 @@
                 }
             } catch (e) {}
             const st = document.getElementById('ai-memory-status');
-            if (st) st.innerText = `${aiHybridOnline && navigator.onLine ? '🌐 Híbrida (Gemini + Local)' : '📴 Offline ReAct'} • ${aiBrain.facts.length} memorias`;
+            if (st) {
+                const onlineReady = aiHybridOnline && navigator.onLine && Boolean(geminiApiKeyLocal);
+                st.innerText = `${onlineReady ? '🌐 Gemini 3 Flash + Local' : '📴 Local ReAct'} • ${aiBrain.facts.length} memorias`;
+            }
         }
 
         async function loadAIBrain() {
@@ -3720,8 +3755,9 @@
         };
 
         async function queryGeminiHybridOnline(userPrompt, realSnapshot) {
-            const apiKey = '';
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+            const key = (geminiApiKeyLocal || '').trim();
+            if (!key) return null;
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(key)}`;
             const systemInstruction = 'Eres AVANZA IA 4.0, un asistente ejecutivo integral en español (moneda COP) experto en Finanzas Personales 360°, Contabilidad y ERP colombiano, y Fitness & Nutrición Pro. Analiza únicamente los datos reales proporcionados en el contexto JSON. Sé conciso, preciso y práctico.';
             const payload = {
                 contents: [{ parts: [{ text: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }] }],
@@ -3810,8 +3846,7 @@
                 outputs.push(res.output);
             });
 
-            // Si está en modo Híbrido con conexión y no es una mutación pendiente, enriquecer con Gemini 3 Flash
-            if (aiHybridOnline && navigator.onLine && !pendingAuthCard) {
+            if (aiHybridOnline && navigator.onLine && geminiApiKeyLocal && !pendingAuthCard) {
                 const snapshot = buildRealContextSnapshot();
                 const geminiReply = await queryGeminiHybridOnline(rawText, snapshot);
                 if (geminiReply) {
