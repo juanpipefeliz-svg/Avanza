@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>AVANZA 4.0.4 - Finanzas 360, ERP Partida Doble, Fitness Pro & IA Híbrida</title>
+    <title>AVANZA 4.0.5 - Finanzas 360, ERP Partida Doble, Fitness Pro & IA Híbrida</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#0f172a">
     <meta name="mobile-web-app-capable" content="yes">
@@ -514,7 +514,7 @@
             <!-- Conexión Groq / Gemini Online -->
             <div class="bg-gradient-to-br from-blue-950 to-indigo-950 text-white rounded-3xl p-4 border border-indigo-400/30 shadow-lg space-y-2.5">
                 <div class="flex justify-between items-center">
-                    <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Online <span class="text-[10px] text-emerald-300 font-mono">v4.0.4</span></h3>
+                    <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="ph ph-sparkle text-indigo-300"></i> AVANZA IA Híbrida — Online <span class="text-[10px] text-emerald-300 font-mono">v4.0.5</span></h3>
                     <span id="gemini-key-badge" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-blue-200">Solo Local</span>
                 </div>
                 <p class="text-[11px] text-blue-100/80 leading-relaxed">Pega tu API Key de <strong>Groq (gsk_...)</strong> o <strong>Google AI Studio (AIza... / AQ...)</strong>. Se guarda solo localmente en tu IndexedDB.</p>
@@ -3722,35 +3722,44 @@
                     const rev = sales.reduce((s, x) => s + (Number(x.total) || 0), 0);
                     const cxc = biz.sales.filter(s => s.status === 'credit').reduce((s, x) => s + Math.max(0, Number(x.total) - Number(x.paidAmount || 0)), 0);
                     return {
-                        observation: `${units} uds vendidas`,
-                        output: `📦 **ERP (${escapeHTML(biz.name)}):**\n• Facturas: **${sales.length}** (${units} uds) • Ventas: **${fmtM(rev)}**\n• Cartera CxC pendiente: **${fmtM(cxc)}** • Referencias: **${biz.inv.length}**`
+                        observation: `${sales.length} ventas, CxC ${fmtM(cxc)}`,
+                        output: `📦 **Auditoría ERP (${escapeHTML(biz.name)}):**\n• Facturas: **${sales.length}** (${units} uds) • Ingresos: **${fmtM(rev)}**\n• Cartera CxC: **${fmtM(cxc)}** • Productos: **${biz.inv.length}**`
                     };
                 }
             }
         };
 
-        async function queryGeminiHybridOnline(userPrompt, realSnapshot) {
-            const res = await queryGeminiHybridOnlineWithDiag(userPrompt, realSnapshot);
-            return res.ok ? res.text : null;
-        }
-
         async function queryGeminiHybridOnlineWithDiag(userPrompt, realSnapshot) {
             const key = (geminiApiKeyLocal || '').replace(/[\s"'`]/g, '').trim();
-            if (!key) return { ok: false, provider: 'Ninguno', error: 'No hay API Key configurada.' };
-            const systemInstruction = 'Eres AVANZA IA 4.0, un asistente ejecutivo integral en español (moneda COP) experto en Finanzas Personales 360°, Contabilidad y ERP colombiano, y Fitness & Nutrición Pro. Analiza únicamente los datos reales proporcionados en el contexto JSON. Sé conciso, preciso y práctico.';
+            if (!key) return { ok: false, provider: 'Sin clave', error: 'No hay API Key guardada' };
 
-            // 1. Proveedor Groq (claves gsk_...)
+            const systemInstruction = 'Eres AVANZA IA, asesor financiero, contable ERP (Colombia COP) y coach fitness de alto nivel. Responde en español, con viñetas claras, tono ejecutivo y usando exclusivamente los datos reales del contexto JSON del usuario. No inventes cifras.';
+
+            // 1. Proveedor Groq (claves gsk_...) con autodetección de modelos activos en la cuenta
             if (key.startsWith('gsk_')) {
-                const groqPayload = {
-                    model: 'llama-3.3-70b-versatile',
-                    temperature: 0.3,
-                    messages: [
-                        { role: 'system', content: systemInstruction },
-                        { role: 'user', content: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }
-                    ]
-                };
-                let lastErr = 'Error desconocido en Groq';
-                for (let attempt = 0; attempt < 2; attempt++) {
+                let candidateModels = ['llama-3.1-8b-instant', 'llama3-70b-8192', 'mixtral-8x7b-32768', 'gemma2-9b-it'];
+                try {
+                    const modelsResp = await fetch('https://api.groq.com/openai/v1/models', {
+                        headers: { 'Authorization': `Bearer ${key}` }
+                    });
+                    if (modelsResp.ok) {
+                        const mData = await modelsResp.json();
+                        const activeIds = (mData?.data || [])
+                            .map(m => m.id)
+                            .filter(id => id && !/whisper|guard|tts|embed|vision-preview/i.test(id));
+                        if (activeIds.length > 0) {
+                            // Prioriza modelos instruct/versatile/70b/8b activos en la cuenta
+                            activeIds.sort((a, b) => {
+                                const score = s => (/70b|llama-4|qwen/i.test(s) ? 3 : (/8b|instant|versatile/i.test(s) ? 2 : 1));
+                                return score(b) - score(a);
+                            });
+                            candidateModels = activeIds.slice(0, 4);
+                        }
+                    }
+                } catch (_) {}
+
+                let lastErr = 'No se encontró un modelo activo en Groq';
+                for (const modelId of candidateModels) {
                     try {
                         const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
                             method: 'POST',
@@ -3758,21 +3767,27 @@
                                 'Content-Type': 'application/json',
                                 'Authorization': `Bearer ${key}`
                             },
-                            body: JSON.stringify(groqPayload)
+                            body: JSON.stringify({
+                                model: modelId,
+                                temperature: 0.3,
+                                messages: [
+                                    { role: 'system', content: systemInstruction },
+                                    { role: 'user', content: `CONTEXTO REAL DEL USUARIO:\n${JSON.stringify(realSnapshot)}\n\nCONSULTA DEL USUARIO:\n${userPrompt}` }
+                                ]
+                            })
                         });
                         const rawText = await resp.text();
                         let data = {};
                         try { data = JSON.parse(rawText); } catch (_) {}
                         if (!resp.ok) {
-                            lastErr = `HTTP ${resp.status}: ${data?.error?.message || rawText.slice(0, 120)}`;
-                            if (resp.status === 401 || resp.status === 400) break;
-                            throw new Error(lastErr);
+                            lastErr = `HTTP ${resp.status} (${modelId}): ${data?.error?.message || rawText.slice(0, 120)}`;
+                            if (resp.status === 401) break;
+                            continue;
                         }
                         const txt = data?.choices?.[0]?.message?.content;
-                        if (txt) return { ok: true, provider: 'Groq (Llama 3.3 70B)', text: txt.trim() };
+                        if (txt) return { ok: true, provider: `Groq (${modelId})`, text: txt.trim() };
                     } catch (e) {
                         lastErr = e.message || String(e);
-                        if (attempt < 1) await new Promise(r => setTimeout(r, 800));
                     }
                 }
                 return { ok: false, provider: 'Groq', error: lastErr };
@@ -3971,4 +3986,3 @@
     </script>
 </body>
 </html>
-
